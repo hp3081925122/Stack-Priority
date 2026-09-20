@@ -1,6 +1,6 @@
 # Stack Priority
 
-这是一个 Minecraft 1.20.1 Forge 模组，使用 Forge 47.4.23 与 Java 17。
+这是一个 Minecraft 1.21.1 NeoForge 模组，使用 NeoForge 21.1.233 与 Java 21。
 
 模组接管 Tom's Storage 终端统一的玩家物品放入入口，并按以下顺序选择目标槽位：
 
@@ -12,10 +12,10 @@
 
 支持终端内经过 `pushStack` 的玩家放入路径，包括玩家快捷转移、终端批量快捷放入和手持物品放入。
 
-模组依赖 Tom's Storage 1.7.1 或兼容的 1.7.x 版本。
+模组依赖 Tom's Storage 1.21-2.4.2 或兼容的 2.4.x 版本。
 
 ```powershell
-$env:JAVA_HOME = 'C:\Users\30819\.jdks\ms-17.0.18'
+$env:JAVA_HOME = 'C:\Users\30819\.jdks\ms-21.0.11'
 .\gradlew.bat build
 .\gradlew.bat runClient
 ```

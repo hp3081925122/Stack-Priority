@@ -1,25 +1,11 @@
-// 当前工程使用 Minecraft 1.20.1 Forge 47.4.23 的 Mixin 构建配置。
-buildscript {
-    repositories {
-        // MixinGradle 用于生成 Forge 运行时需要的 Mixin refmap。
-        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
-        mavenCentral()
-    }
-    dependencies {
-        // 当前 Forge 1.20.1 工程使用 Mixin 0.7 构建插件。
-        classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT'
-    }
-}
-
+// 当前项目使用 NeoForge 21.1.233 和 Java 21。
 plugins {
+    id 'java-library'
     id 'eclipse'
     id 'idea'
     id 'maven-publish'
-    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'net.neoforged.gradle.userdev' version '7.1.37'
 }
-
-// 注册 Mixin 注入和 refmap 生成任务。
-apply plugin: 'org.spongepowered.mixin'
 
 version = project.mod_version
 group = project.mod_group_id
@@ -28,41 +14,32 @@ base {
     archivesName = project.mod_id
 }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+// 1.21.1 NeoForge 使用 Java 21 工具链。
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
-minecraft {
-    mappings channel: project.mapping_channel, version: project.mapping_version
-    copyIdeResources = true
+// 配置 NeoForge 的开发运行环境。
+runs {
+    configureEach {
+        systemProperty 'forge.logging.markers', 'REGISTRIES'
+        systemProperty 'forge.logging.console.level', 'debug'
+        modSource project.sourceSets.main
+    }
 
-    runs {
-        configureEach {
-            workingDirectory project.file('run')
-            property 'forge.logging.markers', 'REGISTRIES'
-            property 'forge.logging.console.level', 'debug'
+    client {
+        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
+    }
 
-            mods {
-                "${project.mod_id}" {
-                    source sourceSets.main
-                }
-            }
-        }
+    server {
+        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
+        programArgument '--nogui'
+    }
 
-        client {
-            property 'forge.enabledGameTestNamespaces', project.mod_id
-        }
+    gameTestServer {
+        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
+    }
 
-        server {
-            args '--nogui'
-        }
-
-        gameTestServer {
-            property 'forge.enabledGameTestNamespaces', project.mod_id
-        }
-
-        data {
-            workingDirectory project.file('run-data')
-            args '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
-        }
+    data {
+        programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
     }
 }
 
@@ -70,45 +47,41 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 repositories {
     mavenLocal()
-    // CurseMaven 提供已核对的 Tom's Storage 1.20.1 Forge 构件。
+    // 使用已核对的 Tom's Storage 1.21.1 NeoForge 构件。
     maven {
         name = 'CurseMaven'
         url = 'https://www.cursemaven.com'
         content { includeGroup 'curse.maven' }
     }
+    maven {
+        name = 'NeoForge'
+        url = 'https://maven.neoforged.net/releases'
+    }
 }
 
 dependencies {
-    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
-    // 使用已核对的 Tom's Storage 1.20.1 Forge 正式构件。
-    implementation fg.deobf("curse.maven:toms-storage-378609:${project.toms_storage_curse_file}")
+    implementation "net.neoforged:neoforge:${project.neo_version}"
+    implementation "curse.maven:toms-storage-378609:${project.toms_storage_curse_file}"
 
-    // 仅在开发客户端加载 Sophisticated Storage 及其核心库，便于测试不同槽位上限。
-    runtimeOnly fg.deobf("curse.maven:sophisticated-core-618298:${project.sophisticated_core_curse_file}")
-    runtimeOnly fg.deobf("curse.maven:sophisticated-storage-619320:${project.sophisticated_storage_curse_file}")
-
-    // 仅在开发客户端加载 Functional Storage，便于测试抽屉类存储的堆叠行为。
-    runtimeOnly fg.deobf("curse.maven:functional-storage-556861:${project.functional_storage_curse_file}")
-
-    // Functional Storage 的必需库，仅用于开发客户端加载。
-    runtimeOnly fg.deobf("curse.maven:titanium-287342:${project.titanium_curse_file}")
+    // 这些存储模组只用于开发客户端测试，不会打进 Stack Priority 正式 JAR。
+    runtimeOnly "curse.maven:functional-storage-556861:${project.functional_storage_curse_file}"
+    runtimeOnly "curse.maven:titanium-287342:${project.titanium_curse_file}"
+    runtimeOnly "curse.maven:storage-drawers-223852:${project.storage_drawers_curse_file}"
+    runtimeOnly "curse.maven:sophisticated-core-618298:${project.sophisticated_core_curse_file}"
+    runtimeOnly "curse.maven:sophisticated-storage-619320:${project.sophisticated_storage_curse_file}"
 
     // 为 Mixin 注入生成当前映射环境对应的 refmap。
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
-mixin {
-    // 将主源码集的注入映射写入正式构件。
-    add sourceSets.main, "${project.mod_id}.refmap.json"
-    config "${project.mod_id}.mixins.json"
-}
-
-tasks.named('processResources', ProcessResources).configure {
+// 处理 NeoForge 模组元数据并固定资源编码。
+tasks.withType(ProcessResources).configureEach {
+    filteringCharset = 'UTF-8'
     def replaceProperties = [
             minecraft_version: project.minecraft_version,
             minecraft_version_range: project.minecraft_version_range,
-            forge_version: project.forge_version,
-            forge_version_range: project.forge_version_range,
+            neo_version: project.neo_version,
+            neo_version_range: project.neo_version_range,
             loader_version_range: project.loader_version_range,
             mod_id: project.mod_id,
             mod_name: project.mod_name,
@@ -118,40 +91,31 @@ tasks.named('processResources', ProcessResources).configure {
             mod_description: project.mod_description,
             toms_storage_version_range: project.toms_storage_version_range
     ]
+
     inputs.properties replaceProperties
 
-    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
-        expand replaceProperties + [project: project]
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
     }
-}
-
-tasks.named('jar', Jar).configure {
-    manifest {
-        attributes([
-                'Specification-Title': project.mod_id,
-                'Specification-Vendor': project.mod_authors,
-                'Specification-Version': '1',
-                'Implementation-Title': project.name,
-                'Implementation-Version': project.jar.archiveVersion,
-                'Implementation-Vendor': project.mod_authors
-        ])
-    }
-    finalizedBy 'reobfJar'
 }
 
 publishing {
     publications {
         register('mavenJava', MavenPublication) {
-            artifact jar
+            from components.java
         }
     }
     repositories {
         maven {
-            url "file://${project.projectDir}/mcmodsrepo"
+            url "file://${project.projectDir}/repo"
         }
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.withType(JavaExec).configureEach {
+    modularity.inferModulePath = false
 }

@@ -2,8 +2,7 @@ package org.hp.stackpriority.insertion;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.items.IItemHandler;
-import net.minecraftforge.items.ItemHandlerHelper;
+import net.neoforged.neoforge.items.IItemHandler;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
@@ -41,7 +40,7 @@ public final class PriorityInsertion {
                 break;
             }
 
-            // 给处理器副本，遵守 Forge IItemHandler 的返回剩余物约定。
+            // 给处理器副本，遵守 NeoForge IItemHandler 的返回剩余物约定。
             int before = remainder.getCount();
             ItemStack insertedRemainder = handler.insertItem(candidate.index(), remainder.copy(), false);
             if (insertedRemainder == null || insertedRemainder.getCount() >= before) {
@@ -82,9 +81,9 @@ public final class PriorityInsertion {
                 current = ItemStack.EMPTY;
             }
 
-            // 非空槽只能接收 Forge 判定为可堆叠的同类物品。
+            // 非空槽只能接收 NeoForge 判定为同类且组件相同的物品。
             boolean sameItem = !current.isEmpty()
-                    && ItemHandlerHelper.canItemStacksStackRelaxed(current, input);
+                    && ItemStack.isSameItemSameComponents(current, input);
             if (!current.isEmpty() && !sameItem) {
                 continue;
             }
