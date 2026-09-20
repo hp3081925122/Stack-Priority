@@ -1,82 +1,86 @@
-// 当前项目使用 NeoForge 21.1.233 和 Java 21。
+// 当前工程使用 NeoForge ModDevGradle 处理 26.1.2 的开发、构建和客户端运行。
 plugins {
     id 'java-library'
-    id 'eclipse'
-    id 'idea'
     id 'maven-publish'
-    id 'net.neoforged.gradle.userdev' version '7.1.37'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.140'
 }
 
 version = project.mod_version
 group = project.mod_group_id
 
+// 让生成的正式 JAR 使用固定的模组 ID。
 base {
     archivesName = project.mod_id
 }
 
-// 1.21.1 NeoForge 使用 Java 21 工具链。
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+// Minecraft 26.1.2 的开发环境要求 Java 25。
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 
-// 配置 NeoForge 的开发运行环境。
-runs {
-    configureEach {
-        systemProperty 'forge.logging.markers', 'REGISTRIES'
-        systemProperty 'forge.logging.console.level', 'debug'
-        modSource project.sourceSets.main
-    }
-
-    client {
-        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
-    }
-
-    server {
-        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
-        programArgument '--nogui'
-    }
-
-    gameTestServer {
-        systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
-    }
-
-    data {
-        programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
-    }
-}
-
-sourceSets.main.resources { srcDir 'src/generated/resources' }
-
+// 使用 NeoForge 官方仓库和已核对的 Modrinth Maven 仓库解析开发依赖。
 repositories {
     mavenLocal()
-    // 使用已核对的 Tom's Storage 1.21.1 NeoForge 构件。
-    maven {
-        name = 'CurseMaven'
-        url = 'https://www.cursemaven.com'
-        content { includeGroup 'curse.maven' }
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+
+// 配置 26.1.2 NeoForge 的客户端、服务端和数据生成入口。
+neoForge {
+    version = project.neo_version
+
+    runs {
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+
+        client {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        gameTestServer {
+            type = 'gameTestServer'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+
+        data {
+            data()
+            programArguments.addAll '--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath()
+        }
     }
-    maven {
-        name = 'NeoForge'
-        url = 'https://maven.neoforged.net/releases'
+
+    mods {
+        "${project.mod_id}" {
+            sourceSet(sourceSets.main)
+        }
     }
 }
+
+// 保留数据生成目录，便于后续增加目标版本专用资源。
+sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 dependencies {
+    // 声明当前目标的 NeoForge 开发运行时。
     implementation "net.neoforged:neoforge:${project.neo_version}"
-    implementation "curse.maven:toms-storage-378609:${project.toms_storage_curse_file}"
 
-    // 这些存储模组只用于开发客户端测试，不会打进 Stack Priority 正式 JAR。
-    runtimeOnly "curse.maven:functional-storage-556861:${project.functional_storage_curse_file}"
-    runtimeOnly "curse.maven:titanium-287342:${project.titanium_curse_file}"
-    runtimeOnly "curse.maven:storage-drawers-223852:${project.storage_drawers_curse_file}"
-    runtimeOnly "curse.maven:sophisticated-core-618298:${project.sophisticated_core_curse_file}"
-    runtimeOnly "curse.maven:sophisticated-storage-619320:${project.sophisticated_storage_curse_file}"
+    // Tom's Storage 提供终端入口及 26.1.2 的 ResourceHandler 适配。
+    implementation "maven.modrinth:${project.toms_storage_maven_project}:${project.toms_storage_maven_version}"
 
-    // 为 Mixin 注入生成当前映射环境对应的 refmap。
-    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // 这些模组只用于客户端测试不同的堆叠容量和库存处理器。
+    implementation "maven.modrinth:${project.sophisticated_core_maven_project}:${project.sophisticated_core_maven_version}"
+    runtimeOnly "maven.modrinth:${project.sophisticated_storage_maven_project}:${project.sophisticated_storage_maven_version}"
+    runtimeOnly "maven.modrinth:${project.sophisticated_backpacks_maven_project}:${project.sophisticated_backpacks_maven_version}"
+    runtimeOnly "maven.modrinth:${project.lootr_maven_project}:${project.lootr_maven_version}"
 }
 
-// 处理 NeoForge 模组元数据并固定资源编码。
+// 将项目属性写入 NeoForge 元数据和资源包描述。
 tasks.withType(ProcessResources).configureEach {
-    filteringCharset = 'UTF-8'
     def replaceProperties = [
             minecraft_version: project.minecraft_version,
             minecraft_version_range: project.minecraft_version_range,
@@ -91,7 +95,6 @@ tasks.withType(ProcessResources).configureEach {
             mod_description: project.mod_description,
             toms_storage_version_range: project.toms_storage_version_range
     ]
-
     inputs.properties replaceProperties
 
     filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
@@ -99,6 +102,13 @@ tasks.withType(ProcessResources).configureEach {
     }
 }
 
+// 固定 Java 25 字节码和 UTF-8 编译编码。
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+// 保留本地 Maven 发布入口，方便需要时检查构件。
 publishing {
     publications {
         register('mavenJava', MavenPublication) {
@@ -112,10 +122,10 @@ publishing {
     }
 }
 
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-}
-
-tasks.withType(JavaExec).configureEach {
-    modularity.inferModulePath = false
+// 让 IDE 下载依赖源码和文档，便于继续核对版本 API。
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
 }

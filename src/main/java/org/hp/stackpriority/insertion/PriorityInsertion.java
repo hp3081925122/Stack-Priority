@@ -2,7 +2,9 @@ package org.hp.stackpriority.insertion;
 
 import com.mojang.logging.LogUtils;
 import net.minecraft.world.item.ItemStack;
-import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.transfer.ResourceHandler;
+import net.neoforged.neoforge.transfer.item.ItemResource;
+import net.neoforged.neoforge.transfer.transaction.Transaction;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
@@ -12,7 +14,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 按固定优先级选择 Tom's Storage 网络中的实际槽位并执行插入。
+ * 按固定优先级选择 Tom's Storage 网络中的实际槽位并执行事务插入。
  */
 public final class PriorityInsertion {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -23,34 +25,41 @@ public final class PriorityInsertion {
     /**
      * 将输入物品持续放入最优目标槽位，并返回无法放入的剩余物品。
      */
-    public static ItemStack insert(IItemHandler handler, ItemStack input) {
+    public static ItemStack insert(ResourceHandler<ItemResource> handler, ItemStack input) {
         if (handler == null || input == null || input.isEmpty()) {
             return input == null ? ItemStack.EMPTY : input;
         }
 
-        // 使用副本作为剩余物，避免修改 Tom's Storage 传入的原始堆叠对象。
+        // ResourceHandler 使用资源和事务表达插入，输入堆叠只负责保存剩余数量。
+        ItemResource resource = ItemResource.of(input);
         ItemStack remainder = input.copy();
         Set<Integer> blockedSlots = new HashSet<>();
-        int maxAttempts = Math.max(1, handler.getSlots() * 2);
+        long attemptLimit = Math.max(1L, (long) handler.size() * 2L);
+        int attempts = (int) Math.min(Integer.MAX_VALUE, attemptLimit);
 
-        // 每次实际插入后重新读取候选槽位，保证数量和剩余空间排序使用最新状态。
-        for (int attempt = 0; attempt < maxAttempts && !remainder.isEmpty(); attempt++) {
-            Candidate candidate = findBestCandidate(handler, remainder, blockedSlots);
+        // 每次提交后重新读取槽位，确保堆叠数量和容量排序使用最新状态。
+        for (int attempt = 0; attempt < attempts && !remainder.isEmpty(); attempt++) {
+            Candidate candidate = findBestCandidate(handler, resource, remainder, blockedSlots);
             if (candidate == null) {
                 break;
             }
 
-            // 给处理器副本，遵守 NeoForge IItemHandler 的返回剩余物约定。
-            int before = remainder.getCount();
-            ItemStack insertedRemainder = handler.insertItem(candidate.index(), remainder.copy(), false);
-            if (insertedRemainder == null || insertedRemainder.getCount() >= before) {
-                // 处理器没有实际减少物品时暂时跳过该槽，避免异常处理器造成死循环。
+            // 先以回滚事务确认当前候选槽位确实可以接收物品。
+            int simulated = simulateInsert(handler, candidate.index(), resource, remainder.getCount());
+            if (simulated <= 0) {
                 blockedSlots.add(candidate.index());
                 continue;
             }
 
-            // 实际状态发生变化后，清除阻塞列表并重新计算全体候选槽位。
-            remainder = insertedRemainder;
+            // 再以提交事务完成实际插入，遵守 26.1.2 Transfer API 的提交语义。
+            int inserted = commitInsert(handler, candidate.index(), resource, Math.min(simulated, remainder.getCount()));
+            if (inserted <= 0) {
+                blockedSlots.add(candidate.index());
+                continue;
+            }
+
+            // 只减少本次真实提交的数量，随后重新计算所有候选槽位。
+            remainder = remainder.copyWithCount(remainder.getCount() - inserted);
             blockedSlots.clear();
         }
 
@@ -58,103 +67,129 @@ public final class PriorityInsertion {
     }
 
     /**
-     * 找到当前输入物品对应的最高优先级槽位，并先用模拟插入排除无法接收的槽位。
+     * 找到当前输入物品对应的最高优先级槽位。
      */
-    private static Candidate findBestCandidate(IItemHandler handler, ItemStack input, Set<Integer> blockedSlots) {
+    private static Candidate findBestCandidate(
+            ResourceHandler<ItemResource> handler,
+            ItemResource resource,
+            ItemStack input,
+            Set<Integer> blockedSlots
+    ) {
         List<Candidate> candidates = new ArrayList<>();
-        for (int index = 0; index < handler.getSlots(); index++) {
+        int size;
+        try {
+            size = handler.size();
+        } catch (RuntimeException exception) {
+            return null;
+        }
+
+        // 逐槽读取当前资源、数量和对输入资源生效的最大容量。
+        for (int index = 0; index < size; index++) {
             if (blockedSlots.contains(index)) {
                 continue;
             }
 
-            ItemStack current;
-            int limit;
+            ItemResource current;
+            long count;
+            long capacity;
             try {
-                current = handler.getStackInSlot(index);
-                limit = effectiveStackLimit(handler, index);
+                current = handler.getResource(index);
+                count = Math.max(0L, handler.getAmountAsLong(index));
+                capacity = Math.max(0L, handler.getCapacityAsLong(index, resource));
             } catch (RuntimeException exception) {
-                // 单个失效槽位不应阻断其他库存的放入操作。
+                // 单个动态或失效槽位不应阻断其他库存的放入操作。
                 continue;
             }
 
             if (current == null) {
-                current = ItemStack.EMPTY;
+                current = ItemResource.EMPTY;
             }
 
-            // 非空槽只能接收 NeoForge 判定为同类且组件相同的物品。
-            boolean sameItem = !current.isEmpty()
-                    && ItemStack.isSameItemSameComponents(current, input);
+            // 已有资源必须与输入物品及其组件完全相同。
+            boolean sameItem = !current.isEmpty() && current.matches(input);
             if (!current.isEmpty() && !sameItem) {
                 continue;
             }
 
-            // 空槽需要先通过处理器自己的物品过滤规则。
-            if (current.isEmpty() && !isItemValid(handler, index, input)) {
+            // 空槽先通过处理器自己的物品过滤规则。
+            if (current.isEmpty() && !isValid(handler, index, resource)) {
                 continue;
             }
 
-            int count = current.isEmpty() ? 0 : current.getCount();
-            // 仅记录特殊存储的扩展容量，避免普通放入操作产生大量调试日志。
-            if (limit > input.getMaxStackSize()) {
+            // 容量是本次排序的核心字段，允许特殊存储突破物品自身堆叠上限。
+            if (capacity > input.getMaxStackSize()) {
                 LOGGER.debug(
                         "Detected storage slot capacity above item stack size: handler={}, slot={}, capacity={}, current={}, incoming={}",
                         handler.getClass().getName(),
                         index,
-                        limit,
+                        capacity,
                         count,
                         input.getCount()
                 );
             }
-
-            if (limit <= count) {
+            if (capacity <= count) {
                 continue;
             }
 
-            // 模拟插入确认过滤器、容量和特殊处理器逻辑确实允许放入。
-            ItemStack simulatedRemainder;
-            try {
-                simulatedRemainder = handler.insertItem(index, input.copy(), true);
-            } catch (RuntimeException exception) {
-                continue;
-            }
-            if (simulatedRemainder == null || simulatedRemainder.getCount() >= input.getCount()) {
+            // 通过回滚事务确认过滤器、容量和特殊库存逻辑都允许本次插入。
+            int simulated = simulateInsert(handler, index, resource, input.getCount());
+            if (simulated <= 0) {
                 continue;
             }
 
-            candidates.add(new Candidate(index, sameItem, limit, count, Math.max(0, limit - count)));
+            candidates.add(new Candidate(index, sameItem, capacity, count, capacity - count));
         }
 
         // 按用户指定顺序排序，最后用原始槽位索引保证结果稳定。
         return candidates.stream().min(
                 Comparator.comparing(Candidate::sameItem).reversed()
-                        .thenComparing(Comparator.comparingInt(Candidate::limit).reversed())
-                        .thenComparing(Comparator.comparingInt(Candidate::count).reversed())
-                        .thenComparing(Comparator.comparingInt(Candidate::free).reversed())
+                        .thenComparing(Comparator.comparingLong(Candidate::capacity).reversed())
+                        .thenComparing(Comparator.comparingLong(Candidate::count).reversed())
+                        .thenComparing(Comparator.comparingLong(Candidate::free).reversed())
                         .thenComparingInt(Candidate::index)
         ).orElse(null);
     }
 
     /**
-     * 读取处理器报告的槽位容量，允许特殊存储突破物品自身的原版堆叠上限。
+     * 调用处理器自己的过滤规则，并将异常槽位视为不可用。
      */
-    private static int effectiveStackLimit(IItemHandler handler, int index) {
-        return Math.max(0, handler.getSlotLimit(index));
-    }
-
-    /**
-     * 调用处理器自身的物品过滤规则，并将异常槽位视为不可用。
-     */
-    private static boolean isItemValid(IItemHandler handler, int index, ItemStack input) {
+    private static boolean isValid(ResourceHandler<ItemResource> handler, int index, ItemResource resource) {
         try {
-            return handler.isItemValid(index, input);
+            return handler.isValid(index, resource);
         } catch (RuntimeException exception) {
             return false;
         }
     }
 
     /**
+     * 在根事务中模拟插入并自动回滚，不改变库存内容。
+     */
+    private static int simulateInsert(ResourceHandler<ItemResource> handler, int index, ItemResource resource, int amount) {
+        try (Transaction transaction = Transaction.openRoot()) {
+            return handler.insert(index, resource, amount, transaction);
+        } catch (RuntimeException exception) {
+            return 0;
+        }
+    }
+
+    /**
+     * 在根事务中插入并提交实际变化。
+     */
+    private static int commitInsert(ResourceHandler<ItemResource> handler, int index, ItemResource resource, int amount) {
+        try (Transaction transaction = Transaction.openRoot()) {
+            int inserted = handler.insert(index, resource, amount, transaction);
+            if (inserted > 0) {
+                transaction.commit();
+            }
+            return inserted;
+        } catch (RuntimeException exception) {
+            return 0;
+        }
+    }
+
+    /**
      * 保存一个候选槽位的排序字段。
      */
-    private record Candidate(int index, boolean sameItem, int limit, int count, int free) {
+    private record Candidate(int index, boolean sameItem, long capacity, long count, long free) {
     }
 }

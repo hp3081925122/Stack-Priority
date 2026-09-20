@@ -1,14 +1,10 @@
 pluginManagement {
     repositories {
-        // 使用 NeoForge Gradle 插件所需的官方仓库。
-        mavenLocal()
+        // NeoForge ModDevGradle 插件的官方仓库。
         gradlePluginPortal()
         maven { url = 'https://maven.neoforged.net/releases' }
     }
 }
 
-plugins {
-    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.9.0'
-}
-
-rootProject.name = 'stack_priority'
+// 使用目标版本和加载器命名工程，避免沿用旧分支名称。
+rootProject.name = 'stack-priority-2612-neoforge'

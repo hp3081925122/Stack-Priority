@@ -6,7 +6,8 @@ import com.tom.storagemod.inventory.NetworkInventory;
 import com.tom.storagemod.inventory.StoredItemStack;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.items.IItemHandler;
+import net.neoforged.neoforge.transfer.ResourceHandler;
+import net.neoforged.neoforge.transfer.item.ItemResource;
 import org.hp.stackpriority.insertion.PriorityInsertion;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -15,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 接管 Tom's Storage 1.21.1 NeoForge 终端统一的 StoredItemStack 放入入口。
+ * 接管 Tom's Storage 26.1.2 NeoForge 终端统一的 StoredItemStack 放入入口。
  */
 @Mixin(value = StorageTerminalBlockEntity.class, remap = false)
 public abstract class TomStorageTerminalBlockEntityMixin {
@@ -26,7 +27,7 @@ public abstract class TomStorageTerminalBlockEntityMixin {
     private NetworkInventory itemCache;
 
     /**
-     * 让终端所有经过 pushStack 的放入方式使用统一优先级。
+     * 让终端的物品堆叠放入方法使用统一优先级。
      */
     @Inject(
             method = "pushStack(Lcom/tom/storagemod/inventory/StoredItemStack;)Lcom/tom/storagemod/inventory/StoredItemStack;",
@@ -54,12 +55,13 @@ public abstract class TomStorageTerminalBlockEntityMixin {
             return;
         }
 
-        // 使用 NeoForge 平台处理器执行统一优先级插入。
-        IItemHandler handler = access.getPlatformHandler();
+        // 26.1.2 使用带事务的 ResourceHandler 统一表示库存槽位。
+        ResourceHandler<ItemResource> handler = access.getPlatformHandler();
         if (handler == null) {
             return;
         }
 
+        // 保留 Tom's Storage 的剩余堆叠约定，空结果返回 null。
         ItemStack remainder = PriorityInsertion.insert(handler, input.getActualStack());
         cir.setReturnValue(remainder.isEmpty() ? null : new StoredItemStack(remainder));
     }
