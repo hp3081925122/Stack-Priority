@@ -81,6 +81,7 @@ dependencies {
 
 // 将项目属性写入 NeoForge 元数据和资源包描述。
 tasks.withType(ProcessResources).configureEach {
+    filteringCharset = 'UTF-8'
     def replaceProperties = [
             minecraft_version: project.minecraft_version,
             minecraft_version_range: project.minecraft_version_range,
@@ -92,12 +93,12 @@ tasks.withType(ProcessResources).configureEach {
             mod_license: project.mod_license,
             mod_version: project.mod_version,
             mod_authors: project.mod_authors,
-            mod_description: project.mod_description,
+            mod_description: new String(project.mod_description.getBytes('ISO-8859-1'), 'UTF-8'),
             toms_storage_version_range: project.toms_storage_version_range
     ]
     inputs.properties replaceProperties
 
-    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+    filesMatching(['META-INF/neoforge.mods.toml']) {
         expand replaceProperties
     }
 }
