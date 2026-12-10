@@ -69,9 +69,6 @@ dependencies {
     runtimeOnly "curse.maven:storage-drawers-223852:${project.storage_drawers_curse_file}"
     runtimeOnly "curse.maven:sophisticated-core-618298:${project.sophisticated_core_curse_file}"
     runtimeOnly "curse.maven:sophisticated-storage-619320:${project.sophisticated_storage_curse_file}"
-
-    // 为 Mixin 注入生成当前映射环境对应的 refmap。
-    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
 
 // 处理 NeoForge 模组元数据并固定资源编码。
@@ -88,7 +85,7 @@ tasks.withType(ProcessResources).configureEach {
             mod_license: project.mod_license,
             mod_version: project.mod_version,
             mod_authors: project.mod_authors,
-            mod_description: project.mod_description,
+            mod_description: new String(project.mod_description.getBytes('ISO-8859-1'), 'UTF-8'),
             toms_storage_version_range: project.toms_storage_version_range
     ]
 
