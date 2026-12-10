@@ -5,6 +5,9 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "stack_priority.refmap.json",
   "mixins": [
+    "TomStorageCableConnectorMixin",
+    "TomStorageInventoryConnectorMixin",
+    "TomStorageMultiItemHandlerMixin",
     "TomStorageTerminalBlockEntityMixin"
   ],
   "client": [],
